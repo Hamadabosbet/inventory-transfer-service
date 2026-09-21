@@ -62,6 +62,22 @@ class TransferEdgeCasesTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void rejectedTransfersLeaveOwnershipUntouched() {
+        String alice = createCharacter("Alice7");
+        String bob = createCharacter("Bob7");
+        String itemId = addItem(alice, "Shield");
+
+        // Three different ways to fail: wrong source, unknown destination, self-transfer.
+        restTemplate.postForEntity("/transfers", new TransferRequestDto(bob, alice, itemId), ErrorResponse.class);
+        restTemplate.postForEntity("/transfers", new TransferRequestDto(alice, "does-not-exist", itemId), ErrorResponse.class);
+        restTemplate.postForEntity("/transfers", new TransferRequestDto(alice, alice, itemId), ErrorResponse.class);
+
+        // Nothing was created, destroyed or moved.
+        assertThat(inventoryOf(alice)).extracting("id").containsExactly(itemId);
+        assertThat(inventoryOf(bob)).isEmpty();
+    }
+
+    @Test
     void retryingASuccessfulTransferWithoutIdempotencyKeyFailsSafelyInsteadOfDuplicating() {
         String alice = createCharacter("Alice6");
         String bob = createCharacter("Bob6");

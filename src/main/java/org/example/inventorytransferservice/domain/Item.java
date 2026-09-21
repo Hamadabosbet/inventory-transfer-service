@@ -24,7 +24,7 @@ public class Item {
 
     /**
      * Optimistic-locking safety net. The primary concurrency control for transfers is the
-     * pessimistic row lock taken in ItemRepository#findByIdForUpdate (Step 5); this @Version
+     * pessimistic row lock taken in ItemRepository#findByIdForUpdate; this @Version
      * field just guarantees that any other, unexpected write path to an Item can never
      * silently clobber a concurrent change.
      */

@@ -1,26 +1,23 @@
 package org.example.inventorytransferservice.service;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.inventorytransferservice.domain.IdempotencyRecord;
 import org.example.inventorytransferservice.repository.IdempotencyRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Optional;
 
 /**
  * Stores and replays responses for previously-completed transfers, keyed by a
- * client-supplied Idempotency-Key header. Kept as its own transactional unit so
- * that a (rare) failure to record a key can never roll back an already-committed
- * transfer - see the note in Step 7 of the build log for why.
+ * client-supplied Idempotency-Key header. Every method runs inside the caller's
+ * transaction (see TransferService), so a response is recorded if and only if
+ * the transfer it belongs to committed.
  */
 @Service
 public class IdempotencyService {
-
-    private static final Logger log = LoggerFactory.getLogger(IdempotencyService.class);
 
     private final IdempotencyRepository idempotencyRepository;
     private final ObjectMapper objectMapper;
@@ -30,23 +27,26 @@ public class IdempotencyService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional(readOnly = true)
+    /**
+     * Makes concurrent requests that share a key run one after another. MANDATORY because the
+     * lock is released when the transaction ends - outside one it would release immediately.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void lock(String key) {
+        idempotencyRepository.lockKey(key);
+    }
+
+    @Transactional
     public Optional<IdempotencyRecord> find(String key) {
         return idempotencyRepository.findById(key);
     }
 
     @Transactional
-    public <T> void tryStore(String key, String requestHash, T response) {
+    public <T> void store(String key, String requestHash, T response) {
         try {
             String body = objectMapper.writeValueAsString(response);
             idempotencyRepository.save(new IdempotencyRecord(key, requestHash, body));
-        } catch (DataIntegrityViolationException e) {
-            // A concurrent request with the identical key won the race to persist
-            // first. The transfer this call belongs to has already committed
-            // independently, so there's nothing to undo - we just skip caching
-            // our own copy.
-            log.warn("Idempotency key '{}' was already recorded by a concurrent request", key);
-        } catch (Exception e) {
+        } catch (JsonProcessingException e) {
             throw new IllegalStateException("Failed to serialize idempotent response for key " + key, e);
         }
     }

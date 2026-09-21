@@ -22,4 +22,4 @@ server:
 
 logging:
   level:
-    com.example.inventory: INFO
+    org.example.inventorytransferservice: INFO

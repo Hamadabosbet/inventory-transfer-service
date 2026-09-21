@@ -5,6 +5,7 @@ import org.example.inventorytransferservice.exception.IdempotencyConflictExcepti
 import org.example.inventorytransferservice.web.dto.TransferRequestDto;
 import org.example.inventorytransferservice.web.dto.TransferResponse;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -23,11 +24,21 @@ public class TransferService {
         this.idempotencyService = idempotencyService;
     }
 
+    /**
+     * One transaction covers the key lookup, the transfer and the stored response, so they
+     * commit together or not at all: a crash can't leave a moved item without its recorded
+     * response. Failed transfers roll back and record nothing, so retrying them is safe.
+     */
+    @Transactional
     public TransferResponse transfer(TransferRequestDto request, String idempotencyKey) {
         boolean useIdempotency = idempotencyKey != null && !idempotencyKey.isBlank();
         String requestHash = useIdempotency ? hash(request) : null;
 
         if (useIdempotency) {
+            // Requests sharing a key queue up here. A retry that arrives while the original is
+            // still in flight waits for it to commit, then finds its stored response below
+            // instead of trying to transfer the item a second time.
+            idempotencyService.lock(idempotencyKey);
             Optional<IdempotencyRecord> existing = idempotencyService.find(idempotencyKey);
             if (existing.isPresent()) {
                 IdempotencyRecord record = existing.get();
@@ -38,12 +49,10 @@ public class TransferService {
             }
         }
 
-        // The transfer itself commits (or fails) independently of idempotency
-        // bookkeeping - see TransferExecutor.
         TransferResponse response = transferExecutor.execute(request);
 
         if (useIdempotency) {
-            idempotencyService.tryStore(idempotencyKey, requestHash, response);
+            idempotencyService.store(idempotencyKey, requestHash, response);
         }
 
         return response;
